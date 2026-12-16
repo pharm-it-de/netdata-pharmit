@@ -1,4 +1,4 @@
-"""Read-only preflight for adding the SD4 collector to an existing Netdata deployment."""
+"""Read-only preflight for adding the SD4 collector and alerts to an existing Netdata deployment."""
 
 import json
 import os
@@ -7,7 +7,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = "/etc/netdata"
-JOB = CONFIG + "/go.d/postgres.conf"
+SD4_FILES = (
+    (
+        "collector",
+        "collectors/sd4/postgres.conf",
+        CONFIG + "/go.d/postgres.conf",
+        "# sd4-netdata-pg-v1",
+    ),
+    (
+        "alerts",
+        "health.d/sd4-postgres.conf",
+        CONFIG + "/health.d/sd4-postgres.conf",
+        "# sd4-netdata-alerts-v1",
+    ),
+)
 VOLUME = "netdata-pharmit_netdataconfig"
 
 
@@ -65,12 +78,13 @@ def check():
         not any(ROOT.glob("*compose.override.y*ml")),
         "Review existing Compose overrides before switching to the SD4 file list.",
     )
-    source = ROOT / "collectors/sd4/postgres.conf"
-    require(
-        source.is_file() and source.resolve() == source, "Expected the local SD4 collector file."
-    )
-    with source.open(encoding="utf-8") as job_file:
-        require(job_file.readline().strip() == "# sd4-netdata-pg-v1", "Unexpected SD4 job marker.")
+    for label, relative_path, _, marker in SD4_FILES:
+        source = ROOT / relative_path
+        require(
+            source.is_file() and source.resolve() == source, f"Expected the local SD4 {label} file."
+        )
+        with source.open(encoding="utf-8") as config_file:
+            require(config_file.readline().strip() == marker, f"Unexpected SD4 {label} marker.")
 
     active = model()
     base = model("-f", "docker-compose.yml")
@@ -85,17 +99,21 @@ def check():
         and active["networks"]["netdata_bridge"]["name"] == "netdata_bridge",
         "Review the Netdata container and networks.",
     )
-    mounts = agent["volumes"]
-    job = {
-        "type": "bind",
-        "source": str(source),
-        "target": JOB,
-        "read_only": True,
-        "bind": {"create_host_path": False},
-    }
-    require(job in mounts, "Check COMPOSE_FILE in .env and the read-only SD4 collector mount.")
-    mounts.remove(job)
-    require(active == base, "The SD4 opt-in must only add the collector mount.")
+    mounts = agent.get("volumes", []).copy()
+    for label, relative_path, target, _ in SD4_FILES:
+        mount = {
+            "type": "bind",
+            "source": str(ROOT / relative_path),
+            "target": target,
+            "read_only": True,
+            "bind": {"create_host_path": False},
+        }
+        require(mount in mounts, f"Check COMPOSE_FILE in .env and the read-only SD4 {label} mount.")
+        mounts.remove(mount)
+    without_sd4_mounts = {**active, "services": {"netdata": {**agent, "volumes": mounts}}}
+    require(
+        without_sd4_mounts == base, "The SD4 opt-in must only add the collector and alerts mounts."
+    )
 
     config = [m for m in mounts if m["target"] == CONFIG or m["target"].startswith(CONFIG + "/")]
     require(
@@ -122,4 +140,4 @@ def check():
 
 if __name__ == "__main__":
     check()
-    print("SD4 collector mount, Netdata volume and image verified. No changes applied.")
+    print("SD4 collector and alerts mounts, Netdata volume and image verified. No changes applied.")
