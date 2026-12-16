@@ -51,6 +51,7 @@
       <a href="#getting-started">Getting Started</a>
       <ul>
         <li><a href="#installation">Installation</a></li>
+        <li><a href="#optional-sd4-postgresql-collector">Optional SD4 PostgreSQL collector</a></li>
       </ul>
     </li>
   </ol>
@@ -105,10 +106,57 @@ Because the project is dockerized, you can run the following command to start th
    ```
 4. Run the docker containers
    ```sh
-   docker-compose up -d
+   docker compose up -d
    ```
 
 <p align="right">(<a href="#top">back to top</a>)</p>
+
+### Optional SD4 PostgreSQL collector
+
+Only enable this on the Linux host running SD4 and Netdata together. Other
+servers keep using the unchanged `docker-compose.yml` and `docker compose up -d`.
+No SD4 checkout is needed to render this project.
+
+1. Follow the [SD4 rollout instructions](https://github.com/pharm-it-de/sd4/blob/master/docs/production-monitoring.md)
+   to review the shared bridge and prepare the restricted login first. SD4
+   stores the password in `/etc/netdata/sd4-monitoring.pgpass` in the existing
+   Netdata volume. Keep credentials out of Git.
+2. In the maintenance window, edit this checkout's existing `.env`. Keep the
+   Netdata settings and add the following line only on the SD4 host.
+
+   ```dotenv
+   COMPOSE_FILE=docker-compose.yml:docker-compose.sd4.yml
+   ```
+
+3. Run `python3 tools/check_sd4.py` from this checkout before recreating
+   either service. It renders the base and active Compose models in memory,
+   checks that only the read-only collector mount was added and verifies
+   the existing Netdata networks, volume and image. It makes no changes. Keep the
+   project name `netdata-pharmit`. Resolve conflicting Compose files or
+   shell overrides first. Never share the output of `docker compose config`
+   because it can include the Netdata claim token.
+4. Once PostgreSQL is ready on `netdata_bridge` with alias `sd4-monitor-db`,
+   recheck and apply the change here.
+
+   ```sh
+   python3 tools/check_sd4.py &&
+     docker compose up -d --no-deps --no-build --pull never netdata
+   ```
+
+Verify recent samples for `sd4_production` as described in the SD4 rollout.
+Keep the local setting for future deployments. Commands with explicit file
+selection need `-f docker-compose.yml -f docker-compose.sd4.yml`. Recreate
+Netdata after replacing the mounted file, using `--force-recreate` if only
+its contents changed.
+
+To opt out, restore the previous `COMPOSE_FILE` setting in `.env` (remove
+just that line if it was added for SD4) and run the same `docker compose up`
+command without the SD4 check. Preserve all volumes. Check for any previous
+PostgreSQL job that becomes visible in the configuration volume.
+
+Run `python3 -B -m unittest discover -s tests -v` with a Docker Compose plugin
+to test the optional collector locally. The tests use temporary settings and
+do not need a Docker daemon.
 
 
 <!-- CONTACT -->

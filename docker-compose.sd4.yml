@@ -1,0 +1,9 @@
+services:
+  netdata:
+    volumes:
+      - type: bind
+        source: ./collectors/sd4/postgres.conf
+        target: /etc/netdata/go.d/postgres.conf
+        read_only: true
+        bind:
+          create_host_path: false
