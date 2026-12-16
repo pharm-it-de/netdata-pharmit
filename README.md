@@ -130,7 +130,7 @@ No SD4 checkout is needed to render this project.
 
 3. Run `python3 tools/check_sd4.py` from this checkout before recreating
    either service. It renders the base and active Compose models in memory,
-   checks that only the read-only collector mount was added and verifies
+   checks the two read-only mounts for the collector and alerts, and verifies
    the existing Netdata networks, volume and image. It makes no changes. Keep the
    project name `netdata-pharmit`. Resolve conflicting Compose files or
    shell overrides first. Never share the output of `docker compose config`
@@ -143,11 +143,12 @@ No SD4 checkout is needed to render this project.
      docker compose up -d --no-deps --no-build --pull never netdata
    ```
 
-Verify recent samples for `sd4_production` as described in the SD4 rollout.
-Keep the local setting for future deployments. Commands with explicit file
+Verify recent samples for `sd4_production` as described in the SD4 rollout
+and [check the three SD4 alerts](#sd4-postgresql-alerts). Keep the local setting
+for future deployments. Commands with explicit file
 selection need `-f docker-compose.yml -f docker-compose.sd4.yml`. Recreate
-Netdata after replacing the mounted file, using `--force-recreate` if only
-its contents changed.
+Netdata after replacing either mounted file, using `--force-recreate` if only
+file contents changed.
 
 To opt out, restore the previous `COMPOSE_FILE` setting in `.env` (remove
 just that line if it was added for SD4) and run the same `docker compose up`
@@ -157,6 +158,52 @@ PostgreSQL job that becomes visible in the configuration volume.
 Run `python3 -B -m unittest discover -s tests -v` with a Docker Compose plugin
 to test the optional collector locally. The tests use temporary settings and
 do not need a Docker daemon.
+
+#### SD4 PostgreSQL alerts
+
+The [health configuration](health.d/sd4-postgres.conf) adds three rules to
+the `sd4_production` job. They apply only to the application database
+`postgres`. Netdata's stock rules remain active, including the stock deadlock
+rule, which may also fire during a large spike. These checks use existing
+charts and the `dba` recipient role. They add no SQL queries or privileges.
+
+| Rule | Window | Warning | Critical |
+| --- | --- | ---: | ---: |
+| `sd4_postgres_deadlocks_5m` | Estimated events over 5 min | ≥ 1 | ≥ 5 |
+| `sd4_postgres_awaited_locks_1m` | Average waiting lock requests across all modes over 1 min | ≥ 3 | ≥ 10 |
+| `sd4_postgres_temp_writes_5m` | Average temporary file writes over 5 min | ≥ 25 MiB/s | ≥ 100 MiB/s |
+
+Rules run every 15 seconds. Netdata 2.12.2 integrates the deadlock rate when
+summing it. The thresholds compare the estimate rounded to the nearest whole
+event, so a value just below 5 still triggers critical. Lock counts describe
+the queue length. Compare the initial temporary write thresholds with normal
+exports and overnight imports before tuning.
+
+**Existing SD4 installations** can keep their current `.env` and database.
+From this checkout, apply the new read-only mount to Netdata alone.
+
+```sh
+python3 tools/check_sd4.py &&
+  docker compose up -d --no-deps --no-build --pull never netdata
+```
+
+Check the local agent after the charts have collected at least five minutes
+of data. Agent startup can delay the first evaluation.
+
+```sh
+python3 tools/check_sd4_alerts.py
+```
+
+The check prints the current status and value of each rule. It exits zero
+only for three active, unsilenced `CLEAR` rules evaluated within 90 seconds.
+Retry `UNINITIALIZED` after startup. Investigate `MISSING`, persistent
+`UNDEFINED` or stale values before relying on alerts. A warning or critical
+result means the corresponding threshold fired. This check does not send
+a notification or verify delivery to Netdata Cloud or a local channel.
+
+To revert only the extra rules, restore the collector-only revision of this
+checkout and repeat the Netdata deployment commands. Keep `COMPOSE_FILE`
+and the Netdata volumes in place.
 
 
 <!-- CONTACT -->
